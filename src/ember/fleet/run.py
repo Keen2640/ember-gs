@@ -1,0 +1,119 @@
+"""Run fleet strategies over real ERCOT nights."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+
+import numpy as np
+
+from ..charging import forecast as fc
+from ..grid.ercot import CENTRAL, PriceSeries
+from . import sim
+
+HORIZON_START = time(15, 0)  # local
+N_SLOTS = 80  # 20 hours: 15:00 -> 11:00 next day
+STRATEGIES = ("immediate", "timer", "greedy", "coordinated")
+
+
+@dataclass
+class GridData:
+    grid: fc.Grid  # real-time + day-ahead on a 15-min grid
+    load_gw: np.ndarray  # same grid, system demand in GW (hourly, step-expanded)
+
+    @classmethod
+    def build(cls, rt: PriceSeries, dam: PriceSeries, load_start_utc: np.ndarray, load_mw: np.ndarray) -> GridData:
+        g = fc.Grid.build(rt, dam)
+        load = np.full(len(g.rt), np.nan)
+        idx = ((load_start_utc - g.t0) / np.timedelta64(15, "m")).astype(int)
+        for k in range(4):
+            j = idx + k
+            ok = (j >= 0) & (j < len(load))
+            load[j[ok]] = load_mw[ok] / 1000.0
+        return cls(g, load)
+
+
+@dataclass
+class NightResult:
+    day: date
+    metrics: dict[str, sim.NightMetrics]
+    served: dict[str, float]
+    iterations: int
+    base_peak_gw: float
+
+
+def night_window(gd: GridData, day: date) -> tuple[int, int] | None:
+    start = datetime.combine(day, HORIZON_START, tzinfo=CENTRAL).astimezone(timezone.utc)
+    a = gd.grid.slot(start)
+    b = a + N_SLOTS
+    if a < 0 or b > len(gd.load_gw):
+        return None
+    for arr in (gd.grid.rt[a:b], gd.grid.dam[a:b], gd.load_gw[a:b]):
+        if np.isnan(arr).any():
+            return None
+    return a, b
+
+
+def simulate_night(gd: GridData, day: date, cfg: sim.FleetConfig, k_per_gw: float, seed: int = 0) -> NightResult | None:
+    w = night_window(gd, day)
+    if w is None:
+        return None
+    a, b = w
+    base, dam, rt = gd.load_gw[a:b], gd.grid.dam[a:b], gd.grid.rt[a:b]
+    rng = np.random.default_rng(seed)
+    fleet = sim.make_fleet(cfg, HORIZON_START.hour + HORIZON_START.minute / 60, N_SLOTS, rng)
+    timer_slot = round((cfg.timer_start_h - HORIZON_START.hour) / sim.SLOT_H)
+    xs = {
+        "immediate": sim.immediate(fleet),
+        "timer": sim.timer(fleet, timer_slot),
+        "greedy": sim.greedy(fleet, dam),
+    }
+    xs["coordinated"], trace = sim.coordinated(fleet, dam, k_per_gw, start=xs["greedy"])
+    return NightResult(
+        day=day,
+        metrics={s: sim.evaluate(x, fleet, base, rt, k_per_gw) for s, x in xs.items()},
+        served={s: sim.served(x, fleet) for s, x in xs.items()},
+        iterations=trace.iterations,
+        base_peak_gw=float(base.max()),
+    )
+
+
+def profiles(gd: GridData, day: date, cfg: sim.FleetConfig, k_per_gw: float, seed: int = 0) -> dict[str, np.ndarray]:
+    """Base load and each strategy's total load (GW) for one night, for plotting."""
+    a, b = night_window(gd, day)
+    base, dam = gd.load_gw[a:b], gd.grid.dam[a:b]
+    fleet = sim.make_fleet(cfg, HORIZON_START.hour, N_SLOTS, np.random.default_rng(seed))
+    w = fleet.scale * sim.KWH_SLOT_TO_GW
+    timer_slot = round((cfg.timer_start_h - HORIZON_START.hour) / sim.SLOT_H)
+    xs = {"immediate": sim.immediate(fleet), "timer": sim.timer(fleet, timer_slot), "greedy": sim.greedy(fleet, dam)}
+    xs["coordinated"], _ = sim.coordinated(fleet, dam, k_per_gw, start=xs["greedy"])
+    out = {"base": base.copy(), "dam": dam.copy()}
+    for s, x in xs.items():
+        out[s] = base + x.sum(axis=0) * w
+    return out
+
+
+def summarize(results: list[NightResult]) -> str:
+    hdr = (f"{'strategy':<12} {'EV peak GW':>10} {'worst':>6} {'EV ramp GW/15m':>15} {'worst':>6} "
+           f"{'sys peak +GW':>12} {'worst':>6} {'EV ¢/kWh':>9} {'served':>7}")
+    lines = [hdr]
+    for s in STRATEGIES:
+        m = [r.metrics[s] for r in results]
+        cost = sum(x.cost_usd for x in m)
+        energy = sum(x.energy_mwh for x in m)
+        ev_peak = [x.ev_peak_gw for x in m]
+        ramp = [x.ev_ramp_gw_per_15min for x in m]
+        inc = [x.peak_increase_gw for x in m]
+        lines.append(
+            f"{s:<12} {np.mean(ev_peak):10.2f} {max(ev_peak):6.2f} {np.mean(ramp):15.2f} {max(ramp):6.2f} "
+            f"{np.mean(inc):12.2f} {max(inc):6.2f} {100 * cost / (energy * 1000):9.2f} "
+            f"{min(r.served[s] for r in results):7.1%}"
+        )
+    return "\n".join(lines)
+
+
+def daterange(first: date, last: date):
+    d = first
+    while d <= last:
+        yield d
+        d += timedelta(days=1)

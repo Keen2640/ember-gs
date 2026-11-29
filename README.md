@@ -5,6 +5,12 @@ Two systems built on one data platform:
 1. **Grid-aware EV charging / virtual power plant.** Forecasts Texas (ERCOT) electricity prices and carbon intensity, optimizes when a real Tesla charges, and scales to coordinating a simulated EV fleet during grid emergencies. Design: [docs/GRID_DESIGN.md](docs/GRID_DESIGN.md)
 2. **Cloud satellite ground station for wildfire detection** (below).
 
+### Fleet simulator: the herding problem
+
+![EV fleet load on a real ERCOT night](docs/img/fleet_night.svg)
+
+One million simulated EVs on a real August 2025 night (EIA demand, ERCOT prices). Everyone following the same cheap hours or the same timer creates a 9 GW cliff; decentralized coordination (Gan-Topcu-Low proximal best response with price impact) cuts the EV peak by 43% and is also the cheapest, with every car fully charged. Code: `src/ember/fleet/`.
+
 ### Tesla integration (charging only, dry-run by default)
 
 `ember tesla plan` builds tonight's charging plan from ERCOT **day-ahead** prices and the car's charge state, then converts it into timed `set_charging_amps` / `charge_start` / `charge_stop` commands. Signed commands, an allowlist and a monthly request budget are built in. Setup: [docs/TESLA.md](docs/TESLA.md)

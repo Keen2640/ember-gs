@@ -1,0 +1,123 @@
+import numpy as np
+import pytest
+
+from ember.fleet import sim
+
+
+def small_fleet(n=300, slots=40, seed=0, scale=1000.0):
+    cfg = sim.FleetConfig(real_cars=n * scale, sim_cars=n, plug_mean_h=18, plug_std_h=0.5,
+                          depart_mean_h=4, depart_std_h=0.3, energy_median_kwh=10, seed=seed)
+    # horizon 15:00 -> 01:00+... (slots of 15 min); departures are clipped to the horizon
+    return sim.make_fleet(cfg, 15.0, slots, np.random.default_rng(seed))
+
+
+def price_curve(slots=40):
+    t = np.arange(slots)
+    return 40 + 20 * np.cos(2 * np.pi * t / slots)  # cheap in the middle of the horizon
+
+
+def test_fleet_constraints_are_respected_by_every_strategy():
+    f = small_fleet()
+    p = price_curve()
+    xs = {
+        "immediate": sim.immediate(f),
+        "timer": sim.timer(f, start_slot=20),
+        "greedy": sim.greedy(f, p),
+        "coordinated": sim.coordinated(f, p, k_per_gw=5.0)[0],
+    }
+    for name, x in xs.items():
+        assert (x >= -1e-9).all(), name
+        assert (x <= f.cap + 1e-9).all(), name  # never charge outside the plug-in window or above the charger
+        assert np.allclose(x.sum(axis=1), f.need, atol=1e-6), name  # every car gets its energy
+        assert sim.served(x, f) == pytest.approx(1.0)
+
+
+def test_immediate_charges_from_plug_in():
+    f = small_fleet(n=5)
+    x = sim.immediate(f)
+    for i in range(5):
+        first = np.flatnonzero(x[i] > 0)[0]
+        assert first == f.plug[i]
+
+
+def test_greedy_herds_into_the_cheapest_slots():
+    f = small_fleet(n=500)
+    p = price_curve()
+    ev = sim.greedy(f, p).sum(axis=0)
+    # most of the energy lands in very few slots
+    top = np.sort(ev)[::-1]
+    assert top[:6].sum() > 0.5 * ev.sum()
+
+
+def test_coordination_flattens_the_herd_and_lowers_social_cost():
+    f = small_fleet(n=500)
+    p = price_curve()
+    k = 5.0
+    xg = sim.greedy(f, p)
+    xc, trace = sim.coordinated(f, p, k_per_gw=k, start=xg)
+    w = f.scale * sim.KWH_SLOT_TO_GW
+    evg, evc = xg.sum(axis=0) * w, xc.sum(axis=0) * w
+
+    def social(ev):
+        return p @ ev + 0.5 * k * ev @ ev
+
+    assert evc.max() < evg.max()  # lower EV peak
+    assert social(evc) <= social(evg) + 1e-9  # lower total cost including price impact
+    assert trace.max_change_gw[-1] < 1e-3  # converged
+
+
+def test_coordination_objective_decreases_monotonically():
+    f = small_fleet(n=400, seed=2)
+    _, trace = sim.coordinated(f, price_curve(), k_per_gw=8.0)
+    obj = np.array(trace.objective)
+    assert (np.diff(obj) <= 1e-6 * np.abs(obj[:-1]).max()).all()
+
+
+def test_coordination_with_zero_impact_matches_greedy_cost():
+    f = small_fleet(n=200, seed=3)
+    p = price_curve()
+    xg = sim.greedy(f, p)
+    xc, _ = sim.coordinated(f, p, k_per_gw=1e-9, start=xg, max_iter=5)
+    assert p @ xc.sum(axis=0) == pytest.approx(p @ xg.sum(axis=0), rel=1e-6)
+
+
+def test_projection_solves_box_and_energy_constraints():
+    rng = np.random.default_rng(0)
+    cap = rng.uniform(0, 3, (50, 20))
+    need = cap.sum(axis=1) * rng.uniform(0.1, 0.9, 50)
+    y = rng.uniform(0, 2, (50, 20))
+    s = rng.normal(0, 1, 20)
+    x = sim._project(y, s, 2.0, cap, need)
+    assert np.allclose(x.sum(axis=1), need, atol=1e-6)
+    assert (x >= -1e-12).all() and (x <= cap + 1e-12).all()
+
+
+def test_projection_is_optimal_against_random_feasible_points():
+    rng = np.random.default_rng(1)
+    cap = np.full((1, 8), 2.0)
+    need = np.array([6.0])
+    y = rng.uniform(0, 2, (1, 8))
+    s = rng.normal(0, 1, 8)
+    beta = 1.5
+    x = sim._project(y, s, beta, cap, need)
+
+    def f(z):
+        return s @ z + beta / 2 * np.sum((z - y[0]) ** 2)
+
+    best = f(x[0])
+    for _ in range(3000):
+        z = rng.uniform(0, 2, 8)
+        z = z / z.sum() * 6.0
+        if (z <= 2.0).all():
+            assert f(z) >= best - 1e-9
+
+
+def test_evaluate_units():
+    f = small_fleet(n=10, scale=100_000)  # 1M cars represented
+    x = sim.immediate(f)
+    base = np.full(x.shape[1], 50.0)
+    m = sim.evaluate(x, f, base, np.full(x.shape[1], 30.0), k_per_gw=0.0)
+    # energy: sum of kWh per sim car * scale -> MWh
+    assert m.energy_mwh == pytest.approx(x.sum() * f.scale / 1000)
+    assert m.cents_per_kwh == pytest.approx(3.0)
+    assert m.peak_increase_gw == pytest.approx(m.peak_total_gw - 50.0)

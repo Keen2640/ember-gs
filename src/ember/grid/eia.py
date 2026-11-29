@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 API = "https://api.eia.gov/v2/electricity/rto/fuel-type-data/data/"
 
@@ -78,3 +78,37 @@ def _get_json_with_retry(url: str, retries: int) -> dict:
             time.sleep(delay)
             delay *= 2
     raise RuntimeError(f"EIA unavailable after {retries} attempts: {type(last).__name__}")
+
+
+REGION_API = "https://api.eia.gov/v2/electricity/rto/region-data/data/"
+
+
+def fetch_demand(
+    respondent: str = "ERCO",
+    start: str = "2024-01-01T00",
+    end: str | None = None,
+    retries: int = 6,
+    page: int = 5000,
+) -> list[tuple[datetime, float]]:
+    """Hourly demand (MWh, type D) for a balancing authority: [(hour_start_utc, MW)]."""
+    out: list[tuple[datetime, float]] = []
+    offset = 0
+    while True:
+        params = [
+            ("api_key", _key()), ("frequency", "hourly"), ("data[0]", "value"),
+            ("facets[respondent][]", respondent), ("facets[type][]", "D"), ("start", start),
+            ("sort[0][column]", "period"), ("sort[0][direction]", "asc"),
+            ("offset", str(offset)), ("length", str(page)),
+        ]
+        if end:
+            params.append(("end", end))
+        doc = _get_json_with_retry(REGION_API + "?" + urllib.parse.urlencode(params), retries)
+        rows = doc["response"]["data"]
+        for r in rows:
+            if r.get("value") is not None:
+                # EIA hourly periods are labelled by the hour *ending* in UTC
+                t = datetime.strptime(r["period"], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc)
+                out.append((t - timedelta(hours=1), float(r["value"])))
+        offset += len(rows)
+        if len(rows) < page or offset >= int(doc["response"].get("total", 0)):
+            return out
