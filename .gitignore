@@ -8,4 +8,3 @@ __pycache__/
 *.pcap
 data/
 .env
-results/*.txt

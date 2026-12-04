@@ -27,7 +27,8 @@ start over FIRMS. Paid steps are marked 💲; everything else is free.
 - [ ] GOES-19 solar nowcasting feature
 - [x] Fleet simulator + decentralized coordination (Gan-Topcu-Low) vs. herding, on real ERCOT nights
 - [x] Price-impact estimate with month x hour fixed effects (ember.fleet.impact)
-- [ ] Full-year results + sensitivity; Aug 2023 grid-emergency replay (needs 2023 data)
+- [x] Full-year 2025 results + price-impact sensitivity (k = 1.14 and 3.0)
+- [ ] Aug 2023 grid-emergency replay (needs 2023 data)
 - [ ] Faster simulator (C++/Rust) for 10M-car scenarios
 
 ## Satellite track

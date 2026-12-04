@@ -67,10 +67,31 @@ scarcity, so impacts during emergencies are understated.
 
 Coordination converged in 32 rounds.
 
-## Result: full year 2025
+## Result: full year 2025 (364 nights, 1M EVs)
 
-*Pending: the full-year runs (`scripts/fleet_year.py`) are in progress and
-this section will be filled in from `results/`.*
+Averages over every night of 2025 (worst night in brackets). Price impact
+k = 1.14 $/MWh per GW, estimated on 2024 only. Raw per-night results:
+`results/fleet_2025_1000000_k1.14.json`.
+
+| Strategy | EV peak | Largest EV 15-min ramp | Added to system peak | EV energy cost | Served |
+|---|---|---|---|---|---|
+| immediate | 5.02 GW (5.23) | 0.55 GW (0.66) | **+3.00 GW (+5.17)** | 5.38 ¢/kWh | 100% |
+| timer (23:00) | 9.16 GW (9.28) | **8.94 GW (9.08)** | +0.89 GW (+6.24) | 3.51 ¢/kWh | 100% |
+| greedy | 8.92 GW (9.25) | 6.40 GW (8.97) | +0.66 GW (+7.33) | 3.23 ¢/kWh | 100% |
+| **coordinated** | **4.93 GW (8.72)** | **2.67 GW (7.83)** | **+0.49 GW (+4.19)** | **3.04 ¢/kWh** | 100% |
+
+**Sensitivity, k = 3.0** (the 2024 OLS slope, closer to scarcity behaviour):
+coordinated EV peak 3.60 GW, ramp 1.63 GW, cost 3.49 ¢/kWh vs greedy 8.92 GW,
+6.40 GW, 4.23 ¢/kWh. The more prices react to load, the more coordination
+is worth. (`results/fleet_2025_1000000_k3.0.json`)
+
+### What the year shows
+
+1. **Charging on plug-in adds about 3 GW to the evening system peak on an average night**, up to 5.2 GW. That's the cost of today's default.
+2. **"Smart" but uncoordinated charging trades that for a new problem.** A shared timer drops ~9 GW onto the grid in one 15-minute step every night; independent price-chasing piles 8.9 GW into the cheapest slots.
+3. **Coordination fixes both.** Versus independent price-chasing, it cuts the EV peak by **45%** and the largest EV ramp by **58%**, is **6% cheaper** for the cars (17% at k = 3.0) and 43% cheaper than charging on plug-in. Its EV peak was lower than greedy's on **all 364 nights**.
+4. **Converges reliably:** median 33 rounds, max 85 (cap 200), on every night.
+5. **Where it helps least:** the highest coordinated peaks were winter nights (Jan 19, Dec 1 2025) with a very deep, narrow price valley. Coordination still beat greedy there (8.7 vs 9.1 GW), but when prices are extremely cheap for a short window, concentrating load *is* close to optimal at k = 1.14. At k = 3.0 the Jan 19 peak falls to 5.5 GW.
 
 ## Reproduce
 
