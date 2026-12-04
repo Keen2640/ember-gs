@@ -148,6 +148,9 @@ def cmd_grid_backtest(a: argparse.Namespace) -> int:
     return 0
 
 
+PAGES_CALLBACK = "https://keen2640.github.io/callback"
+
+
 def _tesla_client(a: argparse.Namespace):
     from .tesla.fleet import Credentials, FleetClient
 
@@ -190,9 +193,14 @@ def cmd_tesla_login(a: argparse.Namespace) -> int:
     from .tesla.fleet import Credentials, authorize_url, exchange_code, wait_for_callback
 
     creds = Credentials.from_env()
+    if a.paste and not os.environ.get("TESLA_REDIRECT_URI"):
+        # --paste uses the GitHub Pages callback, which shows the code to copy;
+        # the same redirect URI must be sent to Tesla for both authorize and token exchange
+        creds.redirect_uri = PAGES_CALLBACK
     url, state = authorize_url(creds)
     print("Open this URL and sign in with the car owner's Tesla account:\n\n" + url + "\n")
     if a.paste:
+        print(f"After approving, Tesla redirects to {creds.redirect_uri}, which shows a one-time code.")
         code = input("Paste the code shown on the callback page: ").strip()
     else:
         webbrowser.open(url)

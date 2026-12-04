@@ -195,3 +195,23 @@ def test_setup_script_quoting_round_trips(tmp_path):
     os.environ.pop("TESLA_CLIENT_SECRET", None)
     fleet.load_env_file(tmp_path / ".env")
     assert os.environ.pop("TESLA_CLIENT_SECRET") == secret
+
+
+def test_login_paste_uses_pages_callback(monkeypatch, tmp_path):
+    from ember import cli
+
+    monkeypatch.setattr(fleet, "HOME", tmp_path)
+    monkeypatch.setenv("TESLA_CLIENT_ID", "id")
+    monkeypatch.setenv("TESLA_CLIENT_SECRET", "s")
+    monkeypatch.delenv("TESLA_REDIRECT_URI", raising=False)
+    seen = {}
+
+    def fake_exchange(creds, code):
+        seen["redirect"], seen["code"] = creds.redirect_uri, code
+        return Tokens("a", "r", 9e12)
+
+    monkeypatch.setattr(fleet, "exchange_code", fake_exchange)
+    monkeypatch.setattr(Tokens, "PATH", tmp_path / "t.json")
+    monkeypatch.setattr("builtins.input", lambda _: " CODE123 ")
+    assert cli.main(["tesla", "login", "--paste"]) == 0
+    assert seen == {"redirect": "https://keen2640.github.io/callback", "code": "CODE123"}
