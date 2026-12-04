@@ -25,7 +25,10 @@ start over FIRMS. Paid steps are marked 💲; everything else is free.
 - [ ] Fleet Telemetry receiver on AWS + TimescaleDB
 - [ ] Re-plan every 15 min (MPC) on the real car; 8-week measured results
 - [ ] GOES-19 solar nowcasting feature
-- [ ] Fleet simulator (C++/Rust) + ADMM coordination vs. herding; grid-emergency replays
+- [x] Fleet simulator + decentralized coordination (Gan-Topcu-Low) vs. herding, on real ERCOT nights
+- [x] Price-impact estimate with month x hour fixed effects (ember.fleet.impact)
+- [ ] Full-year results + sensitivity; Aug 2023 grid-emergency replay (needs 2023 data)
+- [ ] Faster simulator (C++/Rust) for 10M-car scenarios
 
 ## Satellite track
 

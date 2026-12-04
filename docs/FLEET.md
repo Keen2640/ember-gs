@@ -1,0 +1,86 @@
+# Fleet simulator: the herding problem
+
+## Question
+
+One EV following cheap hours saves its owner money and harms nobody. What
+happens when **a million** EVs follow the same signal on the Texas grid?
+
+## Data (all real, all public)
+
+| Input | Source | Resolution |
+|---|---|---|
+| System demand | EIA-930 hourly demand for ERCOT (`ember.grid.eia.fetch_demand`) | hourly → 15 min |
+| Day-ahead prices (what cars plan against) | ERCOT MIS report 13060, load zone `LZ_NORTH` | hourly → 15 min |
+| Real-time prices (what energy actually costs) | ERCOT MIS report 13061 | 15 min |
+
+## Fleet model
+
+Each simulated car gets a plug-in time (≈18:30 ± 1.25 h), a departure time
+(≈07:15 ± 0.75 h next day), an energy need (lognormal, median 18 kWh at the
+battery) and a charger (55% 11.5 kW wall connector, 35% 7.7 kW, 10% 1.4 kW
+outlet). Each simulated car represents `real_cars / sim_cars` real ones.
+Every strategy must deliver **100%** of each car's energy inside its window,
+and the tests check this for every strategy.
+
+## Strategies
+
+| Strategy | What each car does |
+|---|---|
+| `immediate` | full power from plug-in (today's default) |
+| `timer` | waits for the same clock time, 23:00 (time-of-use plans, scheduled charging) |
+| `greedy` | independently picks its cheapest day-ahead slots (individually optimal, collectively herding) |
+| `coordinated` | decentralized coordination: an aggregator broadcasts a signal = day-ahead price + **k · fleet load**; each car privately re-optimizes with a proximal term; repeat to convergence (Gan, Topcu & Low, *IEEE Trans. Power Systems*, 2013) |
+
+Each car's sub-problem (`sim._project`) is a box-and-sum constrained
+quadratic program, solved exactly with KKT conditions plus bisection on one
+multiplier and vectorized over all cars. The proximal weight is set above
+N times the coupling's Lipschitz constant, so the simultaneous update
+converges; a test checks the social objective falls monotonically. Cars only
+share their planned load profile, never their constraints or location.
+
+## Price impact `k`
+
+`ember.fleet.impact.estimate` regresses the hourly day-ahead price on system
+load with **month × hour-of-day fixed effects**, so the slope comes only from
+load variation within the same month and hour, not from the daily cycle.
+
+| Year | OLS ($/MWh per GW) | Robust, deviations clipped ±$50 |
+|---|---|---|
+| 2024 | 3.05 | **1.14** |
+| 2025 | 1.66 | 1.19 |
+
+The simulation of 2025 uses the **2024 robust value (1.14)**, so nothing is
+fitted on the test year, with **3.0** as a sensitivity case. A linear slope
+is a simplification: the real supply curve is convex and much steeper near
+scarcity, so impacts during emergencies are understated.
+
+## Result: one night (August 12, 2025, 1M EVs)
+
+![EV fleet load](img/fleet_night.svg)
+
+| Strategy | EV peak | EV energy cost | Energy served |
+|---|---|---|---|
+| immediate | 5.0 GW (adds 0.47 GW to the system peak) | 7.34 ¢/kWh | 100% |
+| timer | 9.2 GW | 4.06 ¢/kWh | 100% |
+| greedy | 9.1 GW | 3.97 ¢/kWh | 100% |
+| **coordinated** | **5.2 GW (−43% vs greedy)** | **3.86 ¢/kWh** | 100% |
+
+Coordination converged in 32 rounds.
+
+## Result: full year 2025
+
+*Pending: the full-year runs (`scripts/fleet_year.py`) are in progress and
+this section will be filled in from `results/`.*
+
+## Reproduce
+
+```bash
+PYTHONPATH=src python3 scripts/fleet_year.py --year 2025 --k 1.14
+```
+```bash
+PYTHONPATH=src python3 scripts/fleet_chart.py --day 2025-08-12
+```
+
+Both need the cached data in `data/`; `ember grid backtest --year 2025 --train-year 2024`
+downloads the ERCOT archives, and `ember.grid.eia.fetch_demand` the EIA demand,
+which needs a free `EIA_API_KEY`.

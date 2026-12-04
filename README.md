@@ -9,7 +9,7 @@ Two systems built on one data platform:
 
 ![EV fleet load on a real ERCOT night](docs/img/fleet_night.svg)
 
-One million simulated EVs on a real August 2025 night (EIA demand, ERCOT prices). Everyone following the same cheap hours or the same timer creates a 9 GW cliff; decentralized coordination (Gan-Topcu-Low proximal best response with price impact) cuts the EV peak by 43% and is also the cheapest, with every car fully charged. Code: `src/ember/fleet/`.
+One million simulated EVs on a real August 2025 night (EIA demand, ERCOT prices). Everyone following the same cheap hours or the same timer creates a 9 GW cliff; decentralized coordination (Gan-Topcu-Low proximal best response with price impact) cuts the EV peak by 43% and is also the cheapest, with every car fully charged. Method, price-impact estimate and results: [docs/FLEET.md](docs/FLEET.md).
 
 ### Tesla integration (charging only, dry-run by default)
 

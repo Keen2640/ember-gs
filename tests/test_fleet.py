@@ -121,3 +121,23 @@ def test_evaluate_units():
     assert m.energy_mwh == pytest.approx(x.sum() * f.scale / 1000)
     assert m.cents_per_kwh == pytest.approx(3.0)
     assert m.peak_increase_gw == pytest.approx(m.peak_total_gw - 50.0)
+
+
+# --- price impact estimation ----------------------------------------------------------
+
+def test_impact_recovers_known_slope_despite_daily_pattern():
+    from ember.fleet.impact import estimate
+    from ember.grid.ercot import PriceSeries
+
+    rng = np.random.default_rng(0)
+    hours = 24 * 120
+    t = np.datetime64("2025-01-01T06:00:00") + np.arange(hours) * np.timedelta64(1, "h")
+    hod = (np.arange(hours) % 24)
+    load_mw = 50_000 + 15_000 * np.sin(2 * np.pi * (hod - 9) / 24) + rng.normal(0, 3000, hours)
+    # strong time-of-day price pattern unrelated to load, plus a true slope of 2 $/MWh per GW
+    price = 30 + 20 * np.cos(2 * np.pi * hod / 24) + 2.0 * load_mw / 1000 + rng.normal(0, 2, hours)
+    dam = PriceSeries("T", t, price)
+    est = estimate(dam, t, load_mw, year=2025)
+    assert est.k_ols == pytest.approx(2.0, abs=0.1)
+    assert est.k_robust == pytest.approx(2.0, abs=0.1)
+    assert est.n_hours > 2000

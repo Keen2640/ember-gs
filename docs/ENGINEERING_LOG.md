@@ -116,3 +116,35 @@ prices are the next thing to try.
 achievable; the remaining headroom is noise you can't see coming. The
 leverage is at fleet scale, where everyone following the same cheap hours
 creates a new peak.
+
+## Day 5: fleet simulator and the herding problem
+
+**Real demand, not a guess.** EIA-930 gives hourly ERCOT demand; the 2024
+peak in the data (85.5 GW, August 20) matches ERCOT's reported record, a quick
+check that hour labelling and units are right.
+
+**Price impact estimated, not assumed.** The slope of price vs load uses
+month x hour fixed effects, so it isn't just "afternoons cost more." Plain OLS
+is pulled around by scarcity spikes (3.05 in 2024 vs 1.66 in 2025); the
+clipped estimate is stable (1.14 vs 1.19). The 2025 simulation uses the 2024
+value only.
+
+**Herding shows up immediately.** With 1M cars, independent price-chasing puts
+9.1 GW of charging into a few 15-minute slots; a shared 23:00 timer produces
+a 9.2 GW cliff. Coordination spreads the same energy to a 5.2 GW peak and is
+*cheaper* for the cars, because it accounts for the price impact of their own
+load.
+
+**Solver details that mattered.** Each car's sub-problem is a box + sum
+constrained QP solved exactly by bisection on one multiplier, vectorized over
+20,000 cars. The proximal weight has to exceed N x Lipschitz, or the
+simultaneous update oscillates; a test pins monotone descent of the
+objective.
+
+**Lost a run.** The first full-year simulation died when the cloud machine
+restarted, leaving empty output files. Long jobs now run as tracked
+background tasks, and results are written to `results/` and committed.
+
+**Lint caught something real at 11:55 pm.** Newer ruff flags implicit string
+concatenation inside lists (a classic missing-comma bug). The commit was
+blocked until it was fixed.
