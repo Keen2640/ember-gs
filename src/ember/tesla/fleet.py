@@ -54,6 +54,37 @@ def _private_write(path: Path, data: str) -> None:
     os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
 
 
+def load_env_file(path: Path | None = None, override: bool = False) -> list[str]:
+    """Read KEY=VALUE lines from ~/.ember/.env into os.environ without a shell.
+
+    Values may be bare or quoted, and may contain shell characters such as
+    & ; $ | that break `source`. Returns the names loaded (never the values).
+    """
+    import shlex
+
+    path = path or HOME / ".env"
+    if not path.exists():
+        return []
+    loaded = []
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.removeprefix("export ").strip()
+        value = value.strip()
+        if value[:1] in ("'", '"'):
+            try:
+                parts = shlex.split(value)
+                value = parts[0] if parts else ""
+            except ValueError:
+                value = value.strip("'\"")
+        if key and (override or key not in os.environ):
+            os.environ[key] = value
+            loaded.append(key)
+    return loaded
+
+
 @dataclass
 class Credentials:
     client_id: str
@@ -63,6 +94,7 @@ class Credentials:
 
     @classmethod
     def from_env(cls) -> Credentials:
+        load_env_file()  # no `source` needed; safe for secrets containing & $ ; etc.
         cid, sec = os.environ.get("TESLA_CLIENT_ID"), os.environ.get("TESLA_CLIENT_SECRET")
         if not cid or not sec:
             raise RuntimeError("set TESLA_CLIENT_ID and TESLA_CLIENT_SECRET (in ~/.ember/.env, never in the repo)")

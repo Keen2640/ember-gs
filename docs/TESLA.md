@@ -52,11 +52,8 @@ TESLA_CLIENT_SECRET=paste-client-secret
 chmod 600 ~/.ember/.env
 ```
 
-Load it in each new terminal:
-
-```bash
-set -a; source ~/.ember/.env; set +a
-```
+No need to `source` it: `ember` reads `~/.ember/.env` itself, so secrets
+containing characters like `&` or `$` work as-is.
 
 ## 2. Generate the app's key pair (once)
 

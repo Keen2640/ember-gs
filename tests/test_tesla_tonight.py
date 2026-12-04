@@ -145,3 +145,53 @@ def test_plan_already_full_does_nothing():
     hourly = parse_dam(DAM_HTML)["LZ_NORTH"]
     plan = plan_tonight(hourly, 85, 80, Vehicle(), datetime(2026, 11, 26, 6, 1, tzinfo=timezone.utc))
     assert plan.commands == [] and plan.energy_needed_kwh == 0
+
+
+# --- ~/.ember/.env loading without a shell ------------------------------------------
+
+def test_env_file_with_shell_characters(tmp_path, monkeypatch):
+    for k in ("TESLA_CLIENT_ID", "TESLA_CLIENT_SECRET", "OTHER"):
+        monkeypatch.delenv(k, raising=False)
+    env = tmp_path / ".env"
+    env.write_text(
+        "# comment\n"
+        "TESLA_CLIENT_ID=b2d7-id\n"
+        "TESLA_CLIENT_SECRET=ta-secret.abc&def$ghi;x\n"  # unquoted, the case that broke `source`
+        "export OTHER='a'\\''b&c'\n"  # quoted with an escaped single quote
+    )
+    loaded = fleet.load_env_file(env)
+    import os
+    assert set(loaded) == {"TESLA_CLIENT_ID", "TESLA_CLIENT_SECRET", "OTHER"}
+    assert os.environ["TESLA_CLIENT_SECRET"] == "ta-secret.abc&def$ghi;x"
+    assert os.environ["OTHER"] == "a'b&c"
+
+
+def test_env_file_does_not_override_existing(tmp_path, monkeypatch):
+    monkeypatch.setenv("TESLA_CLIENT_ID", "from-shell")
+    env = tmp_path / ".env"
+    env.write_text("TESLA_CLIENT_ID=from-file\n")
+    fleet.load_env_file(env)
+    import os
+    assert os.environ["TESLA_CLIENT_ID"] == "from-shell"
+
+
+def test_credentials_from_env_reads_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("TESLA_CLIENT_ID", raising=False)
+    monkeypatch.delenv("TESLA_CLIENT_SECRET", raising=False)
+    monkeypatch.setattr(fleet, "HOME", tmp_path)
+    (tmp_path / ".env").write_text("TESLA_CLIENT_ID='id'\nTESLA_CLIENT_SECRET='s&s'\n")
+    c = Credentials.from_env()
+    assert (c.client_id, c.client_secret) == ("id", "s&s")
+
+
+def test_setup_script_quoting_round_trips(tmp_path):
+    import subprocess
+    secret = "ab&c$d;e|f'g h"
+    script = r'''q() { printf "'%s'" "${1//\'/\'\\\'\'}"; }; echo "TESLA_CLIENT_SECRET=$(q "$S")"'''
+    line = subprocess.run(["bash", "-c", script], env={"S": secret, "PATH": "/usr/bin:/bin"},
+                          capture_output=True, text=True, check=True).stdout
+    (tmp_path / ".env").write_text(line)
+    import os
+    os.environ.pop("TESLA_CLIENT_SECRET", None)
+    fleet.load_env_file(tmp_path / ".env")
+    assert os.environ.pop("TESLA_CLIENT_SECRET") == secret

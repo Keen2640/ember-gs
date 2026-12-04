@@ -50,9 +50,11 @@ if [ "$write_env" = 1 ]; then
   read -r -s -p "Client Secret (hidden while you type): " CSEC; echo
   if [ -z "$CID" ] || [ -z "$CSEC" ]; then echo "both values are required"; exit 1; fi
   umask 077
+  # single-quote the values so characters like & $ ; in the secret are stored literally
+  q() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
   {
-    echo "TESLA_CLIENT_ID=$CID"
-    echo "TESLA_CLIENT_SECRET=$CSEC"
+    echo "TESLA_CLIENT_ID=$(q "$CID")"
+    echo "TESLA_CLIENT_SECRET=$(q "$CSEC")"
   } > "$ENV_FILE"
   chmod 600 "$ENV_FILE"
   unset CSEC
@@ -75,7 +77,7 @@ cat <<EOF
 
 Next:
   * Create an empty public GitHub repo named exactly  Keen2640.github.io  and tell Claude.
-  * In new terminals, load your credentials with:
-        source .venv/bin/activate && set -a && source ~/.ember/.env && set +a
+  * In new terminals just activate the environment; ember reads ~/.ember/.env itself:
+        source .venv/bin/activate
   * Never share ~/.ember/.env or ~/.ember/tesla-private-key.pem.
 EOF
