@@ -16,21 +16,31 @@ N_SLOTS = 80  # 20 hours: 15:00 -> 11:00 next day
 STRATEGIES = ("immediate", "timer", "greedy", "coordinated")
 
 
+def _hourly_to_grid(g: fc.Grid, start_utc: np.ndarray, mw: np.ndarray) -> np.ndarray:
+    out = np.full(len(g.rt), np.nan)
+    idx = ((start_utc - g.t0) / np.timedelta64(15, "m")).astype(int)
+    for k in range(4):
+        j = idx + k
+        ok = (j >= 0) & (j < len(out))
+        out[j[ok]] = mw[ok] / 1000.0
+    return out
+
+
 @dataclass
 class GridData:
     grid: fc.Grid  # real-time + day-ahead on a 15-min grid
     load_gw: np.ndarray  # same grid, system demand in GW (hourly, step-expanded)
+    net_gw: np.ndarray | None = None  # demand minus solar and wind, if loaded
 
     @classmethod
-    def build(cls, rt: PriceSeries, dam: PriceSeries, load_start_utc: np.ndarray, load_mw: np.ndarray) -> GridData:
+    def build(cls, rt: PriceSeries, dam: PriceSeries, load_start_utc: np.ndarray, load_mw: np.ndarray,
+              renewables: tuple[np.ndarray, np.ndarray] | None = None) -> GridData:
         g = fc.Grid.build(rt, dam)
-        load = np.full(len(g.rt), np.nan)
-        idx = ((load_start_utc - g.t0) / np.timedelta64(15, "m")).astype(int)
-        for k in range(4):
-            j = idx + k
-            ok = (j >= 0) & (j < len(load))
-            load[j[ok]] = load_mw[ok] / 1000.0
-        return cls(g, load)
+        load = _hourly_to_grid(g, load_start_utc, load_mw)
+        net = None
+        if renewables is not None:
+            net = load - _hourly_to_grid(g, renewables[0], renewables[1])
+        return cls(g, load, net)
 
 
 @dataclass
@@ -69,9 +79,10 @@ def simulate_night(gd: GridData, day: date, cfg: sim.FleetConfig, k_per_gw: floa
         "greedy": sim.greedy(fleet, dam),
     }
     xs["coordinated"], trace = sim.coordinated(fleet, dam, k_per_gw, start=xs["greedy"])
+    net = gd.net_gw[a:b] if gd.net_gw is not None and not np.isnan(gd.net_gw[a:b]).any() else None
     return NightResult(
         day=day,
-        metrics={s: sim.evaluate(x, fleet, base, rt, k_per_gw) for s, x in xs.items()},
+        metrics={s: sim.evaluate(x, fleet, base, rt, k_per_gw, net_gw=net) for s, x in xs.items()},
         served={s: sim.served(x, fleet) for s, x in xs.items()},
         iterations=trace.iterations,
         base_peak_gw=float(base.max()),
@@ -156,3 +167,25 @@ def averages(results: list[NightResult]) -> dict[str, dict[str, float]]:
             "cents_per_kwh": 100 * sum(x.cost_usd for x in m) / (energy * 1000),
         }
     return out
+
+
+def tightest_nights(gd: GridData, first: date, last: date, n: int, by: str = "net") -> list[tuple[date, float, datetime]]:
+    """The n nights in [first, last] with the highest stress in the horizon.
+
+    by="net" ranks by peak net load (demand minus solar and wind; needs renewables),
+    by="gross" by peak demand. Returns (day, peak GW, time of the peak in UTC), highest first.
+    """
+    series = gd.net_gw if by == "net" else gd.load_gw
+    if series is None:
+        raise ValueError("net load needs renewables: build GridData with net_load=True")
+    rows = []
+    for day in daterange(first, last):
+        w = night_window(gd, day)
+        if w is None or np.isnan(series[w[0]:w[1]]).any():
+            continue
+        a, b = w
+        i = int(np.argmax(series[a:b]))
+        t = gd.grid.slot_time(a + i).astype(datetime).replace(tzinfo=timezone.utc)
+        rows.append((day, float(series[a + i]), t))
+    rows.sort(key=lambda r: -r[1])
+    return rows[:n]

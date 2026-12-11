@@ -32,8 +32,13 @@ def fetch_fuel_mix(
     end: str | None = None,
     retries: int = 5,
     page: int = 5000,
+    fuel_types: tuple[str, ...] = (),
 ) -> list[tuple[datetime, str, float]]:
-    """Return [(hour_start_utc, fuel_code, MWh)] for a balancing authority."""
+    """Return [(hour_start_utc, fuel_code, MWh)] for a balancing authority.
+
+    EIA labels hourly periods by the hour *ending* (UTC); timestamps here are hour starts.
+    fuel_types limits the query, e.g. ("SUN", "WND").
+    """
     out: list[tuple[datetime, str, float]] = []
     offset = 0
     while True:
@@ -42,6 +47,7 @@ def fetch_fuel_mix(
             ("frequency", "hourly"),
             ("data[0]", "value"),
             ("facets[respondent][]", respondent),
+            *[("facets[fueltype][]", f) for f in fuel_types],
             ("start", start),
             ("sort[0][column]", "period"),
             ("sort[0][direction]", "asc"),
@@ -57,7 +63,7 @@ def fetch_fuel_mix(
             if r.get("value") is None:
                 continue
             t = datetime.strptime(r["period"], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc)
-            out.append((t, r["fueltype"], float(r["value"])))
+            out.append((t - timedelta(hours=1), r["fueltype"], float(r["value"])))
         offset += len(rows)
         if len(rows) < page or offset >= int(doc["response"].get("total", 0)):
             return out

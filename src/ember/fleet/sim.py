@@ -199,13 +199,17 @@ class NightMetrics:
     ev_ramp_gw_per_15min: float  # largest upward 15-min step of the EV load alone
     cost_usd: float  # EV energy at real-time price + price impact
     energy_mwh: float
+    ev_at_base_peak_gw: float = 0.0  # EV load in the interval of highest underlying demand
+    ev_at_net_peak_gw: float = 0.0  # EV load at the peak of demand minus solar and wind (the real stress moment)
+    net_peak_increase_gw: float = 0.0  # how much the EVs raise the net-load peak
 
     @property
     def cents_per_kwh(self) -> float:
         return 100.0 * self.cost_usd / (self.energy_mwh * 1000) if self.energy_mwh else 0.0
 
 
-def evaluate(x: np.ndarray, fleet: Fleet, base_gw: np.ndarray, rt_price: np.ndarray, k_per_gw: float) -> NightMetrics:
+def evaluate(x: np.ndarray, fleet: Fleet, base_gw: np.ndarray, rt_price: np.ndarray, k_per_gw: float,
+             net_gw: np.ndarray | None = None) -> NightMetrics:
     w = fleet.scale * KWH_SLOT_TO_GW
     ev = x.sum(axis=0) * w
     total = base_gw + ev
@@ -219,6 +223,9 @@ def evaluate(x: np.ndarray, fleet: Fleet, base_gw: np.ndarray, rt_price: np.ndar
         ev_ramp_gw_per_15min=float(np.max(np.diff(ev))),
         cost_usd=float(paid @ ev * SLOT_H * 1000),
         energy_mwh=float(energy_mwh),
+        ev_at_base_peak_gw=float(ev[int(np.argmax(base_gw))]),
+        ev_at_net_peak_gw=float(ev[int(np.argmax(net_gw))]) if net_gw is not None else 0.0,
+        net_peak_increase_gw=float((net_gw + ev).max() - net_gw.max()) if net_gw is not None else 0.0,
     )
 
 

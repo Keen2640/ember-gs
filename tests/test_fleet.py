@@ -209,3 +209,60 @@ def test_demand_loader_slices_legacy_cache(tmp_path):
     assert ts[0] == np.datetime64("2023-12-31T00:00:00") and ts[-1] < np.datetime64("2025-01-02T00:00:00")
     assert (np.diff(ts) > np.timedelta64(0, "s")).all()
     assert (tmp_path / "eia_ERCO_demand_2024.npz").exists()  # per-year cache written
+
+
+# --- net load (demand minus solar and wind) -------------------------------------------
+
+def test_evaluate_net_load_metrics():
+    f = small_fleet(n=50, slots=40)
+    x = sim.immediate(f)
+    base = np.full(40, 60.0)
+    net = np.linspace(40.0, 50.0, 40)
+    net[30] = 55.0  # the net-load peak (solar gone, demand still high)
+    m = sim.evaluate(x, f, base, np.full(40, 30.0), 0.0, net_gw=net)
+    ev = x.sum(axis=0) * f.scale * sim.KWH_SLOT_TO_GW
+    assert m.ev_at_net_peak_gw == pytest.approx(ev[30])
+    assert m.net_peak_increase_gw == pytest.approx((net + ev).max() - 55.0)
+    m0 = sim.evaluate(x, f, base, np.full(40, 30.0), 0.0)  # without renewables the fields stay 0
+    assert m0.ev_at_net_peak_gw == 0.0 and m0.net_peak_increase_gw == 0.0
+
+
+def _grid_with_renewables(days=5):
+    from ember.fleet import run
+    from ember.grid.ercot import PriceSeries
+
+    n15 = 96 * days
+    t15 = np.datetime64("2023-08-01T05:00:00") + np.arange(n15) * np.timedelta64(15, "m")
+    rt = PriceSeries("RT", t15, np.full(n15, 30.0))
+    dam = PriceSeries("DAM", t15.copy(), np.full(n15, 30.0))
+    th = np.datetime64("2023-08-01T05:00:00") + np.arange(24 * days) * np.timedelta64(1, "h")
+    local_h = (np.arange(24 * days)) % 24  # t0 = 00:00 CDT
+    demand = 50_000 + 20_000 * np.exp(-((local_h - 17) / 3.0) ** 2)  # gross peak 5 pm
+    solar = 15_000 * np.clip(np.sin(np.pi * (local_h - 7) / 12), 0, None)  # sets at 7 pm
+    return run.GridData.build(rt, dam, th, demand, (th, solar)), local_h
+
+
+def test_net_load_peak_is_after_sunset_not_at_gross_peak():
+    from datetime import date
+
+    from ember.fleet import run
+    from ember.grid.ercot import CENTRAL
+
+    gd, _ = _grid_with_renewables()
+    assert gd.net_gw is not None and np.nanmax(gd.load_gw - gd.net_gw) == pytest.approx(15.0, abs=0.01)
+    (_, gross_pk, t_gross), = run.tightest_nights(gd, date(2023, 8, 2), date(2023, 8, 2), 1, by="gross")
+    (_, net_pk, t_net), = run.tightest_nights(gd, date(2023, 8, 2), date(2023, 8, 2), 1, by="net")
+    assert t_gross.astimezone(CENTRAL).hour == 17
+    assert t_net.astimezone(CENTRAL).hour >= 18  # the squeeze comes as solar fades
+    assert net_pk < gross_pk
+
+
+def test_tightest_nights_needs_renewables_for_net():
+    from datetime import date
+
+    from ember.fleet import run
+
+    gd, _ = _grid_with_renewables()
+    gd.net_gw = None
+    with pytest.raises(ValueError):
+        run.tightest_nights(gd, date(2023, 8, 2), date(2023, 8, 3), 1, by="net")
