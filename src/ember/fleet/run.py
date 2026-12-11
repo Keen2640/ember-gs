@@ -117,3 +117,42 @@ def daterange(first: date, last: date):
     while d <= last:
         yield d
         d += timedelta(days=1)
+
+
+def run_range(gd: GridData, first: date, last: date, cfg: sim.FleetConfig, k_per_gw: float) -> list[NightResult]:
+    """Simulate every night in [first, last] that has complete data (each night gets its own seed)."""
+    out = []
+    for day in daterange(first, last):
+        r = simulate_night(gd, day, cfg, k_per_gw, seed=day.toordinal())
+        if r is not None:
+            out.append(r)
+    return out
+
+
+def to_json(results: list[NightResult]) -> list[dict]:
+    from dataclasses import asdict
+
+    return [{"day": r.day.isoformat(), "iterations": r.iterations, "base_peak_gw": r.base_peak_gw,
+             "served": r.served, "metrics": {s: asdict(m) for s, m in r.metrics.items()}} for r in results]
+
+
+def from_json(rows: list[dict]) -> list[NightResult]:
+    return [NightResult(day=date.fromisoformat(r["day"]),
+                        metrics={s: sim.NightMetrics(**m) for s, m in r["metrics"].items()},
+                        served=r["served"], iterations=r["iterations"], base_peak_gw=r["base_peak_gw"])
+            for r in rows]
+
+
+def averages(results: list[NightResult]) -> dict[str, dict[str, float]]:
+    """Per-strategy averages used in charts and docs."""
+    out = {}
+    for s in STRATEGIES:
+        m = [r.metrics[s] for r in results]
+        energy = sum(x.energy_mwh for x in m)
+        out[s] = {
+            "ev_peak_gw": float(np.mean([x.ev_peak_gw for x in m])),
+            "ev_ramp_gw": float(np.mean([x.ev_ramp_gw_per_15min for x in m])),
+            "peak_increase_gw": float(np.mean([x.peak_increase_gw for x in m])),
+            "cents_per_kwh": 100 * sum(x.cost_usd for x in m) / (energy * 1000),
+        }
+    return out

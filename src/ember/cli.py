@@ -7,6 +7,8 @@
   ember grid now --zone LZ_NORTH                 live ERCOT price + grid carbon intensity
   ember grid backtest --year 2025                charging strategies on a year of real prices
   ember tesla keygen | register | login | status | plan    Tesla Fleet API (run on your own machine)
+  ember fleet night --date 2025-08-12 [--chart out.svg]   one night, 1M EVs, four strategies
+  ember fleet year --year 2025 [--chart out.svg]          every night of a year (slow: ~10-15 min)
 """
 
 from __future__ import annotations
@@ -253,6 +255,79 @@ def cmd_tesla_plan(a: argparse.Namespace) -> int:
     return 0
 
 
+def _fleet_args(a: argparse.Namespace):
+    from .fleet import sim
+
+    return sim.FleetConfig(real_cars=a.cars, sim_cars=a.sim_cars)
+
+
+def cmd_fleet_night(a: argparse.Namespace) -> int:
+    from datetime import date, timedelta
+
+    from .fleet import chart, data, run
+
+    day = date.fromisoformat(a.date)
+    years = sorted({day.year, (day + timedelta(days=1)).year})
+    gd = data.grid_data(years, a.zone, a.data_dir)
+    cfg = _fleet_args(a)
+    r = run.simulate_night(gd, day, cfg, a.k, seed=day.toordinal())
+    if r is None:
+        print(f"no complete data for the night of {day}", file=sys.stderr)
+        return 1
+    print(f"Night of {day:%a %b %d, %Y}: {a.cars:,.0f} EVs, k = {a.k} $/MWh per GW, "
+          f"base demand peak {r.base_peak_gw:.1f} GW, coordination converged in {r.iterations} rounds\n")
+    print(f"{'strategy':<12} {'EV peak GW':>10} {'EV ramp GW/15m':>15} {'sys peak +GW':>12} {'EV ¢/kWh':>9} {'served':>7}")
+    for s in run.STRATEGIES:
+        m = r.metrics[s]
+        print(f"{s:<12} {m.ev_peak_gw:10.2f} {m.ev_ramp_gw_per_15min:15.2f} {m.peak_increase_gw:12.2f} "
+              f"{m.cents_per_kwh:9.2f} {r.served[s]:7.1%}")
+    if a.chart:
+        chart_cfg = _fleet_args(a)
+        chart_cfg.sim_cars = max(a.sim_cars, 20000)  # smoother lines for the picture
+        prof = run.profiles(gd, day, chart_cfg, a.k, seed=day.toordinal())
+        os.makedirs(os.path.dirname(a.chart) or ".", exist_ok=True)
+        with open(a.chart, "w") as f:
+            f.write(chart.night_svg(prof, day, a.cars))
+        print(f"\nchart: {a.chart}")
+    return 0
+
+
+def cmd_fleet_year(a: argparse.Namespace) -> int:
+    import json
+    from datetime import date
+
+    from .fleet import chart, data, run
+
+    if a.results:  # re-summarize / re-chart a saved run without simulating again
+        with open(a.results) as f:
+            results = run.from_json(json.load(f))
+    else:
+        gd = data.grid_data([a.year - 1, a.year], a.zone, a.data_dir)
+        results = run.run_range(gd, date(a.year, 1, 1), date(a.year, 12, 30), _fleet_args(a), a.k)
+    print(f"{len(results)} nights, {a.cars:,.0f} EVs, k = {a.k} $/MWh per GW\n")
+    print(run.summarize(results))
+    if not a.results:
+        out = a.out or f"results/fleet_{a.year}_{int(a.cars)}_k{a.k}.json"
+        os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+        with open(out, "w") as f:
+            json.dump(run.to_json(results), f)
+        print(f"\nsaved {out}")
+    if a.chart:
+        avg = run.averages(results)
+        svg = chart.bars_svg(
+            f"{a.cars / 1e6:g} million EVs on every night of {a.year}: averages per night",
+            f"{len(results)} nights, real ERCOT demand and prices; every strategy fully charges every car",
+            [("Peak EV load", " GW", {s: v["ev_peak_gw"] for s, v in avg.items()}),
+             ("Largest 15-minute EV jump", " GW", {s: v["ev_ramp_gw"] for s, v in avg.items()}),
+             ("Added to the evening system peak", " GW", {s: v["peak_increase_gw"] for s, v in avg.items()}),
+             ("Cost of EV energy", "¢/kWh", {s: v["cents_per_kwh"] for s, v in avg.items()})])
+        os.makedirs(os.path.dirname(a.chart) or ".", exist_ok=True)
+        with open(a.chart, "w") as f:
+            f.write(svg)
+        print(f"chart: {a.chart}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ember", description="Cloud satellite ground station for wildfire detection")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -327,6 +402,25 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--charger-kw", type=float, default=11.5)
     s.add_argument("--battery-kwh", type=float, default=75.0)
     s.set_defaults(func=cmd_tesla_plan)
+
+    f = sub.add_parser("fleet", help="fleet-scale EV charging on real ERCOT nights")
+    fsub = f.add_subparsers(dest="fleet_cmd", required=True)
+    for name, fn, hlp in (("night", cmd_fleet_night, "simulate one night"),
+                          ("year", cmd_fleet_year, "simulate every night of a year")):
+        s = fsub.add_parser(name, help=hlp)
+        if name == "night":
+            s.add_argument("--date", default="2025-08-12", help="night starting on this date (YYYY-MM-DD)")
+        else:
+            s.add_argument("--year", type=int, default=2025)
+            s.add_argument("--out", help="results JSON path")
+            s.add_argument("--results", help="load a saved results JSON instead of simulating")
+        s.add_argument("--cars", type=float, default=1_000_000, help="EVs represented")
+        s.add_argument("--sim-cars", type=int, default=4000 if name == "year" else 20000)
+        s.add_argument("--k", type=float, default=1.14, help="price impact, $/MWh per GW (ember.fleet.impact)")
+        s.add_argument("--zone", default="LZ_NORTH")
+        s.add_argument("--data-dir", default="data")
+        s.add_argument("--chart", help="write an SVG chart here")
+        s.set_defaults(func=fn)
 
     a = p.parse_args(argv)
     if a.cmd == "firms" and not a.source:

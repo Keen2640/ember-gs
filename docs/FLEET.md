@@ -73,6 +73,8 @@ Averages over every night of 2025 (worst night in brackets). Price impact
 k = 1.14 $/MWh per GW, estimated on 2024 only. Raw per-night results:
 `results/fleet_2025_1000000_k1.14.json`.
 
+![Full-year averages](img/fleet_year_2025.svg)
+
 | Strategy | EV peak | Largest EV 15-min ramp | Added to system peak | EV energy cost | Served |
 |---|---|---|---|---|---|
 | immediate | 5.02 GW (5.23) | 0.55 GW (0.66) | **+3.00 GW (+5.17)** | 5.38 ¢/kWh | 100% |
@@ -96,12 +98,12 @@ is worth. (`results/fleet_2025_1000000_k3.0.json`)
 ## Reproduce
 
 ```bash
-PYTHONPATH=src python3 scripts/fleet_year.py --year 2025 --k 1.14
+ember fleet year --year 2025 --k 1.14 --chart docs/img/fleet_year_2025.svg
 ```
 ```bash
-PYTHONPATH=src python3 scripts/fleet_chart.py --day 2025-08-12
+ember fleet night --date 2025-08-12 --chart docs/img/fleet_night.svg
 ```
 
-Both need the cached data in `data/`; `ember grid backtest --year 2025 --train-year 2024`
-downloads the ERCOT archives, and `ember.grid.eia.fetch_demand` the EIA demand,
-which needs a free `EIA_API_KEY`.
+Missing data is downloaded and cached in `data/` automatically (ERCOT archives need
+no key; EIA demand needs a free `EIA_API_KEY`). `--results` re-summarizes or
+re-charts a saved run without simulating again.

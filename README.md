@@ -18,6 +18,7 @@ One million simulated EVs on every night of 2025, with real EIA demand and ERCOT
 ### Grid quickstart
 
 ```bash
+ember fleet night --date 2025-08-12  # 1M EVs on one real night, four strategies
 ember grid now                       # live Dallas price + grid carbon intensity
 ember grid backtest --year 2025 --train-year 2024   # train on 2024, test on 2025
 ```

@@ -141,3 +141,71 @@ def test_impact_recovers_known_slope_despite_daily_pattern():
     assert est.k_ols == pytest.approx(2.0, abs=0.1)
     assert est.k_robust == pytest.approx(2.0, abs=0.1)
     assert est.n_hours > 2000
+
+
+# --- CLI helpers: JSON round trip, charts, averages -------------------------------------
+
+def _fake_results():
+    from datetime import date
+
+    from ember.fleet import run
+
+    def m(peak, cost):
+        return sim.NightMetrics(peak_total_gw=60 + peak, peak_increase_gw=peak / 10, ev_peak_gw=peak,
+                                max_ramp_gw_per_15min=3.0, ev_ramp_gw_per_15min=peak / 2,
+                                cost_usd=cost * 1000, energy_mwh=1000.0)
+
+    return [run.NightResult(day=date(2025, 8, d), served={s: 1.0 for s in run.STRATEGIES}, iterations=30,
+                            base_peak_gw=80.0,
+                            metrics={"immediate": m(5, 70), "timer": m(9, 40), "greedy": m(9, 39),
+                                     "coordinated": m(5, 38)}) for d in (1, 2)]
+
+
+def test_results_json_round_trip():
+    from ember.fleet import run
+
+    res = _fake_results()
+    back = run.from_json(run.to_json(res))
+    assert back[0].day == res[0].day and back[1].metrics["greedy"] == res[1].metrics["greedy"]
+
+
+def test_averages_and_bars_chart_are_valid_svg():
+    import xml.etree.ElementTree as ET
+
+    from ember.fleet import chart, run
+
+    avg = run.averages(_fake_results())
+    assert avg["coordinated"]["cents_per_kwh"] == pytest.approx(3.8)
+    svg = chart.bars_svg("t & t", "sub", [("Peak", " GW", {s: v["ev_peak_gw"] for s, v in avg.items()})])
+    root = ET.fromstring(svg)  # well-formed XML (ampersand escaped)
+    texts = "".join(root.itertext())
+    for _, label, _ in chart.SERIES:
+        assert label in texts  # every strategy labelled, never color-only
+
+
+def test_night_chart_labels_every_series():
+    import xml.etree.ElementTree as ET
+    from datetime import date
+
+    from ember.fleet import chart
+
+    n = 80
+    prof = {"base": np.full(n, 50.0)}
+    for i, (s, _, _) in enumerate(chart.SERIES):
+        prof[s] = 50.0 + np.sin(np.arange(n) / 10 + i) + 2
+    root = ET.fromstring(chart.night_svg(prof, date(2025, 8, 12), 1e6))
+    assert len(root.findall("{http://www.w3.org/2000/svg}polyline")) == 4
+    assert "Coordinated" in "".join(root.itertext())
+
+
+def test_demand_loader_slices_legacy_cache(tmp_path):
+    from ember.fleet import data
+
+    t = np.datetime64("2023-12-30T00:00") + np.arange(24 * 800) * np.timedelta64(1, "h")
+    np.savez_compressed(tmp_path / "eia_ERCO_demand_2024_2025.npz", start_utc=t.astype("datetime64[s]"),
+                        mw=np.arange(len(t), dtype=float))
+    ts, mw = data.demand([2024], str(tmp_path))
+    assert len(mw) == len(ts)
+    assert ts[0] == np.datetime64("2023-12-31T00:00:00") and ts[-1] < np.datetime64("2025-01-02T00:00:00")
+    assert (np.diff(ts) > np.timedelta64(0, "s")).all()
+    assert (tmp_path / "eia_ERCO_demand_2024.npz").exists()  # per-year cache written
