@@ -148,3 +148,25 @@ background tasks, and results are written to `results/` and committed.
 **Lint caught something real at 11:55 pm.** Newer ruff flags implicit string
 concatenation inside lists (a classic missing-comma bug). The commit was
 blocked until it was fixed.
+
+## Day 6: the emergency replay changed what "stress" means
+
+**First attempt measured the wrong moment.** The replay ranked 2023 evenings by
+gross demand and measured EV load at the demand peak, 4-5 pm, when most cars
+aren't plugged in yet (0.25-1.2 GW). But the Sept 6, 2023 emergency was
+declared at 7:25 pm. The mismatch was the clue.
+
+**Net load is the real signal.** Solar fell from 10.4 GW to 1.5 GW between
+5 and 8 pm that evening while demand stayed near 80 GW. Pulling solar and
+wind from EIA-930 and ranking by demand minus renewables put Sep 6 at #2 for
+the year, peaking in the 7-8 pm hour, with no hint given to the code.
+
+**Result.** 1M EVs charging on plug-in add ~4.7 GW in the net-load peak hour,
+about twice the ~2.4 GW of reserves ERCOT reported at the declaration;
+coordinated charging adds 0.07 GW. The price-impact slope for the 2023 replay
+was estimated on 2022 only, and the result doesn't change at the higher
+sensitivity value.
+
+**Small consistency fix found on the way.** EIA labels hourly data by the hour
+*ending*; the demand fetcher already converted to hour starts but the fuel-mix
+fetcher didn't. Both now do the same thing.

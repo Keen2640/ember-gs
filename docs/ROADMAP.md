@@ -28,7 +28,9 @@ start over FIRMS. Paid steps are marked 💲; everything else is free.
 - [x] Fleet simulator + decentralized coordination (Gan-Topcu-Low) vs. herding, on real ERCOT nights
 - [x] Price-impact estimate with month x hour fixed effects (ember.fleet.impact)
 - [x] Full-year 2025 results + price-impact sensitivity (k = 1.14 and 3.0)
-- [ ] Aug 2023 grid-emergency replay (needs 2023 data)
+- [x] `ember fleet` CLI (night / year / stress) with cached data and SVG charts
+- [x] Net load (demand minus solar and wind) as the stress signal
+- [x] Summer 2023 emergency replay: Sept 6 EEA2 found by net-load ranking
 - [ ] Faster simulator (C++/Rust) for 10M-car scenarios
 
 ## Satellite track

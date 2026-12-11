@@ -95,6 +95,51 @@ is worth. (`results/fleet_2025_1000000_k3.0.json`)
 4. **Converges reliably:** median 33 rounds, max 85 (cap 200), on every night.
 5. **Where it helps least:** the highest coordinated peaks were winter nights (Jan 19, Dec 1 2025) with a very deep, narrow price valley. Coordination still beat greedy there (8.7 vs 9.1 GW), but when prices are extremely cheap for a short window, concentrating load *is* close to optimal at k = 1.14. At k = 3.0 the Jan 19 peak falls to 5.5 GW.
 
+## Stress test: the summer 2023 emergencies
+
+On **September 6, 2023 at about 7:25 pm CDT**, ERCOT declared an Energy
+Emergency Alert Level 2, its first since Winter Storm Uri, with operating
+reserves around **2.4 GW** at the time ([ERCOT](https://www.ercot.com/news/release/2023-09-06-ercot-has-initiated),
+[POWER](https://www.powermag.com/ercot-issues-first-level-2-emergency-alert-since-winter-storm-uri/)).
+The trigger wasn't the afternoon demand peak: it came as **solar faded** while
+demand stayed high. EIA data for that evening shows solar falling from
+10.4 GW (5-6 pm) to 1.5 GW (7-8 pm).
+
+So the stress replay ranks evenings by **net load** (demand minus solar and
+wind, from EIA-930) and measures EV load at the net-load peak.
+
+```bash
+ember fleet stress --year 2023 --top 10 --dates 2023-09-06
+```
+
+Price impact k = 1.85, the robust estimate from **2022** only (sensitivity
+k = 4.37, 2022 OLS). Results: `results/fleet_stress_2023_1000000_k1.85.json`.
+
+| Evening (2023) | Net-load peak | EV load at that hour: plug-in | coordinated | EV cost: plug-in | coordinated |
+|---|---|---|---|---|---|
+| Aug 25 | 70.4 GW, 7 pm | 4.68 GW | 0.07 GW | 211 ¢/kWh | 6.4 ¢/kWh |
+| **Sep 6 (EEA2 declared 7:25 pm)** | **70.2 GW, 7 pm** | **4.71 GW** | **0.07 GW** | **204 ¢/kWh** | **5.8 ¢/kWh** |
+| Aug 17 | 69.9 GW, 7 pm | 4.71 GW | 0.06 GW | 253 ¢/kWh | 6.8 ¢/kWh |
+| Sep 7 | 69.2 GW, 7 pm | 4.72 GW | 0.07 GW | 129 ¢/kWh | 4.0 ¢/kWh |
+| Aug 24 | 69.1 GW, 7 pm | 4.72 GW | 0.07 GW | 121 ¢/kWh | 5.1 ¢/kWh |
+| *10-evening average* | | *4.74 GW* | *0.08 GW* | | |
+
+![EV fleet load on the night of the Sept 6, 2023 emergency](img/fleet_2023-09-06.svg)
+
+### What it shows
+
+1. **Ranking by net load found the emergency on its own.** September 6 came out as the #2 most stressed evening of 2023, with its net-load peak in the 7-8 pm hour, the hour ERCOT declared EEA2. Ranking by gross demand puts the stress at 4-5 pm and misses it.
+2. **Charging on plug-in lands in exactly that hour.** One million EVs plugging in after work would add ~4.7 GW at the net-load peak, about **twice the ~2.4 GW of operating reserves** ERCOT reported when it declared the emergency.
+3. **Coordinated charging adds 0.07 GW in that hour**, and every car is still fully charged by morning. On Sep 6 it also kept the overnight EV peak at 3.9 GW vs 9.2 GW for uncoordinated price-chasing.
+4. **Drivers feel it too.** Plug-in charging on these evenings pays real-time scarcity prices (121-253 ¢/kWh at wholesale); coordinated charging pays 4-7 ¢/kWh.
+5. **Robust to the price-impact assumption:** at k = 4.37 the EV load at the net-load peak is unchanged (4.74 vs 0.08 GW), because coordinated cars stay out of those hours either way.
+
+### Caveats
+
+- **This is a scenario, not a counterfactual.** Texas had far fewer than 1M EVs in 2023, and the replay adds EV load on top of history without re-dispatching the grid.
+- EIA-930 data is hourly, so "7 pm" means the 7-8 pm hour.
+- A linear price impact understates scarcity, so the plug-in costs above are if anything conservative.
+
 ## Reproduce
 
 ```bash
@@ -102,6 +147,9 @@ ember fleet year --year 2025 --k 1.14 --chart docs/img/fleet_year_2025.svg
 ```
 ```bash
 ember fleet night --date 2025-08-12 --chart docs/img/fleet_night.svg
+```
+```bash
+ember fleet stress --year 2023 --top 10 --dates 2023-09-06
 ```
 
 Missing data is downloaded and cached in `data/` automatically (ERCOT archives need

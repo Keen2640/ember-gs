@@ -328,6 +328,53 @@ def cmd_fleet_year(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_fleet_stress(a: argparse.Namespace) -> int:
+    import json
+    from datetime import date
+
+    import numpy as np
+
+    from .fleet import data, run
+    from .grid.ercot import CENTRAL
+
+    gd = data.grid_data([a.year - 1, a.year], a.zone, a.data_dir, net_load=True)
+    first, last = date(a.year, *map(int, a.start.split("-"))), date(a.year, *map(int, a.end.split("-")))
+    nights = run.tightest_nights(gd, first, last, a.top, by="net")
+    extra = [date.fromisoformat(d) for d in (a.dates or [])]
+    days = [n[0] for n in nights] + [d for d in extra if d not in {n[0] for n in nights}]
+    cfg = _fleet_args(a)
+    print(f"{len(days)} evenings of {a.year} with the highest net load (demand minus solar and wind), "
+          f"{a.cars:,.0f} EVs, k = {a.k}\n")
+    print(f"{'night':<11} {'net-load peak':>16} | EV GW at that moment: {'plug-in':>7} {'timer':>6} {'greedy':>7} "
+          f"{'coord.':>7} | net peak +GW plug-in / coord. | EV ¢/kWh plug-in / coord.")
+    rows = []
+    for d in days:
+        r = run.simulate_night(gd, d, cfg, a.k, seed=d.toordinal())
+        if r is None:
+            continue
+        (_, net_pk, t_pk), = run.tightest_nights(gd, d, d, 1, by="net")
+        m = r.metrics
+        print(f"{d:%Y-%m-%d} {net_pk:6.1f} GW {t_pk.astimezone(CENTRAL):%H:%M} | {'':22}"
+              f"{m['immediate'].ev_at_net_peak_gw:7.2f} {m['timer'].ev_at_net_peak_gw:6.2f} "
+              f"{m['greedy'].ev_at_net_peak_gw:7.2f} {m['coordinated'].ev_at_net_peak_gw:7.2f} | "
+              f"{m['immediate'].net_peak_increase_gw:12.2f} / {m['coordinated'].net_peak_increase_gw:5.2f}   | "
+              f"{m['immediate'].cents_per_kwh:7.2f} / {m['coordinated'].cents_per_kwh:5.2f}")
+        rows.append(r)
+    if rows:
+        def avg(s, f):
+            return np.mean([getattr(r.metrics[s], f) for r in rows])
+
+        print(f"\naverage over these evenings: EV load at the net-load peak plug-in {avg('immediate', 'ev_at_net_peak_gw'):.2f}"
+              f" GW vs coordinated {avg('coordinated', 'ev_at_net_peak_gw'):.2f} GW; net peak raised by "
+              f"{avg('immediate', 'net_peak_increase_gw'):.2f} vs {avg('coordinated', 'net_peak_increase_gw'):.2f} GW")
+    out = a.out or f"results/fleet_stress_{a.year}_{int(a.cars)}_k{a.k}.json"
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    with open(out, "w") as f:
+        json.dump(run.to_json(rows), f)
+    print(f"saved {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ember", description="Cloud satellite ground station for wildfire detection")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -421,6 +468,19 @@ def main(argv: list[str] | None = None) -> int:
         s.add_argument("--data-dir", default="data")
         s.add_argument("--chart", help="write an SVG chart here")
         s.set_defaults(func=fn)
+    s = fsub.add_parser("stress", help="replay a year's tightest evenings (highest demand)")
+    s.add_argument("--year", type=int, default=2023)
+    s.add_argument("--start", default="06-01", help="MM-DD")
+    s.add_argument("--end", default="09-30", help="MM-DD")
+    s.add_argument("--top", type=int, default=10)
+    s.add_argument("--dates", nargs="*", help="extra nights to include (YYYY-MM-DD)")
+    s.add_argument("--cars", type=float, default=1_000_000)
+    s.add_argument("--sim-cars", type=int, default=20000)
+    s.add_argument("--k", type=float, default=1.85, help="price impact; default = robust estimate on the prior year")
+    s.add_argument("--zone", default="LZ_NORTH")
+    s.add_argument("--data-dir", default="data")
+    s.add_argument("--out")
+    s.set_defaults(func=cmd_fleet_stress)
 
     a = p.parse_args(argv)
     if a.cmd == "firms" and not a.source:

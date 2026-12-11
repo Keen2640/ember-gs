@@ -9,7 +9,7 @@ Two systems built on one data platform:
 
 ![EV fleet load on a real ERCOT night](docs/img/fleet_night.svg)
 
-One million simulated EVs on every night of 2025, with real EIA demand and ERCOT prices. Charging on plug-in adds ~3 GW to the evening system peak; "smart" charging that follows the same cheap hours or the same timer drops ~9 GW onto the grid at once. Decentralized coordination (Gan-Topcu-Low proximal best response with an estimated price impact) cuts the EV peak **45%** and the worst 15-minute ramp **58%** versus independent price-chasing, is **6% cheaper** for the cars, beat it on all 364 nights, and fully charges every car. Method, price-impact estimate and results: [docs/FLEET.md](docs/FLEET.md).
+One million simulated EVs on every night of 2025, with real EIA demand and ERCOT prices. Charging on plug-in adds ~3 GW to the evening system peak; "smart" charging that follows the same cheap hours or the same timer drops ~9 GW onto the grid at once. Decentralized coordination (Gan-Topcu-Low proximal best response with an estimated price impact) cuts the EV peak **45%** and the worst 15-minute ramp **58%** versus independent price-chasing, is **6% cheaper** for the cars, beat it on all 364 nights, and fully charges every car. **Emergency replay:** ranking 2023's evenings by net load (demand minus solar and wind) finds the **September 6, 2023 grid emergency** on its own, with its stress in the 7-8 pm hour when ERCOT declared EEA2 with ~2.4 GW of reserves. One million EVs charging on plug-in would add ~4.7 GW in that hour, about twice those reserves; coordinated charging adds 0.07 GW. Method, price-impact estimate and results: [docs/FLEET.md](docs/FLEET.md).
 
 ### Tesla integration (charging only, dry-run by default)
 
@@ -19,6 +19,7 @@ One million simulated EVs on every night of 2025, with real EIA demand and ERCOT
 
 ```bash
 ember fleet night --date 2025-08-12  # 1M EVs on one real night, four strategies
+ember fleet stress --year 2023       # replay the year's most stressed evenings (net load)
 ember grid now                       # live Dallas price + grid carbon intensity
 ember grid backtest --year 2025 --train-year 2024   # train on 2024, test on 2025
 ```
